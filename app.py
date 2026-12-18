@@ -3,12 +3,12 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-st.set_page_config(page_title="YES24 SQLD 판매지수 트래커", page_icon="📚", layout="wide")
+st.set_page_config(page_title="YES24 IT 수험서 판매지수 트래커", page_icon="📚", layout="wide")
 
 CSV_PATH = os.path.join("data", "sales_history.csv")
 
-st.title("📚 YES24 SQLD 수험서 판매지수 트래커")
-st.caption("매일 오전 9시(KST) 자동으로 업데이트되는 SQLD 수험서 판매지수 대시보드입니다.")
+st.title("📚 YES24 IT 수험서 판매지수 트래커")
+st.caption("매일 오전 9시(KST) 자동으로 업데이트되는 IT 수험서 판매지수 대시보드입니다.")
 
 if not os.path.exists(CSV_PATH):
     st.warning(
@@ -19,6 +19,16 @@ if not os.path.exists(CSV_PATH):
 
 df = pd.read_csv(CSV_PATH, dtype={"book_id": str})
 df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+
+# 이전 데이터(keyword 컬럼 없는 경우) 호환 처리
+if "keyword" not in df.columns:
+    df["keyword"] = "전체"
+
+keywords = sorted(df["keyword"].dropna().unique().tolist())
+selected_keyword = st.selectbox("🔎 모니터링할 자격증(키워드) 선택:", options=["전체"] + keywords)
+
+if selected_keyword != "전체":
+    df = df[df["keyword"] == selected_keyword].copy()
 
 dates = sorted(df["date"].unique())
 latest_date = dates[-1]
@@ -56,8 +66,9 @@ st.divider()
 
 # 도서 순위 테이블
 st.subheader(f"🏆 판매지수 순위 ({latest_date} 기준)")
-display_df = latest_df[["순위", "title", "publisher", "price", "sales_index", "diff", "link"]].rename(
+display_df = latest_df[["순위", "keyword", "title", "publisher", "price", "sales_index", "diff", "link"]].rename(
     columns={
+        "keyword": "키워드",
         "title": "도서명",
         "publisher": "출판사",
         "price": "판매가",
