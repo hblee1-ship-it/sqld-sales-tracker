@@ -10,11 +10,16 @@ from bs4 import BeautifulSoup
 KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 
+# ★ 모니터링하고 싶은 IT 자격증 키워드를 여기에 자유롭게 추가/수정하세요!
+KEYWORDS = ["SQLD", "정보처리기사", "ADsP"]
+MAX_BOOKS_PER_KEYWORD = 10  # 키워드당 상위 몇 권까지 수집할지 설정
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    )
+    ),
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 DATA_DIR = "data"
@@ -28,7 +33,6 @@ def get_sales_index(book_url):
         res.raise_for_status()
         soup = BeautifulSoup(res.text, "html.parser")
 
-        # 판매지수 영역 찾기 (span.gd_sellNum)
         sell_tag = soup.select_one("span.gd_sellNum")
         if sell_tag:
             text = sell_tag.get_text(strip=True)
@@ -40,16 +44,19 @@ def get_sales_index(book_url):
     return 0
 
 
-def crawl_yes24_sqld(max_books=20):
-    """YES24에서 SQLD 검색 결과 상위 도서 정보를 수집합니다."""
-    search_url = "https://www.yes24.com/Product/Search?domain=ALL&query=SQLD&page=1"
+def crawl_keyword(keyword, max_books=10):
+    """특정 키워드로 검색해 상위 도서 정보를 수집합니다."""
+    search_url = f"https://www.yes24.com/Product/Search?domain=ALL&query={keyword}&page=1"
     res = requests.get(search_url, headers=HEADERS, timeout=10)
+    print(f"\n[{keyword}] HTTP 상태코드: {res.status_code}")
+
     res.raise_for_status()
     soup = BeautifulSoup(res.text, "html.parser")
 
     items = soup.select("#yesSchList > li")
-    records = []
+    print(f"[{keyword}] 검색된 아이템 수: {len(items)}")
 
+    records = []
     for item in items[:max_books]:
         title_tag = item.select_one("a.gd_name")
         if not title_tag:
@@ -59,11 +66,9 @@ def crawl_yes24_sqld(max_books=20):
         href = title_tag.get("href", "")
         link = "https://www.yes24.com" + href if href.startswith("/") else href
 
-        # 상품번호(book_id) 추출
         id_match = re.search(r"/Goods/(\d+)", link)
         book_id = id_match.group(1) if id_match else title
 
-        # 저자 / 출판사 / 출간일 / 가격
         auth_tag = item.select_one("span.authPub.info_auth")
         author = auth_tag.get_text(strip=True) if auth_tag else "-"
 
@@ -76,13 +81,13 @@ def crawl_yes24_sqld(max_books=20):
         price_tag = item.select_one("strong.txt_num > em.yes_b")
         price = price_tag.get_text(strip=True) if price_tag else "-"
 
-        # 상세 페이지에서 판매지수 수집
         sales_index = get_sales_index(link)
-        print(f"[{TODAY}] {title} -> 판매지수: {sales_index:,}")
+        print(f"  - {title} -> 판매지수: {sales_index:,}")
 
         records.append(
             {
                 "date": TODAY,
+                "keyword": keyword,
                 "book_id": str(book_id),
                 "title": title,
                 "author": author,
@@ -93,9 +98,9 @@ def crawl_yes24_sqld(max_books=20):
                 "link": link,
             }
         )
-        time.sleep(1.5)  # 서버 부하 방지 대기
+        time.sleep(1.5)
 
-    return pd.DataFrame(records)
+    return records
 
 
 def save_data(new_df):
@@ -104,20 +109,29 @@ def save_data(new_df):
 
     if os.path.exists(CSV_PATH):
         old_df = pd.read_csv(CSV_PATH, dtype={"book_id": str})
-        # 같은 날짜에 같은 책이 중복 저장되지 않도록 제거 후 합치기
         combined = pd.concat([old_df, new_df], ignore_index=True)
-        combined = combined.drop_duplicates(subset=["date", "book_id"], keep="last")
+        combined = combined.drop_duplicates(
+            subset=["date", "keyword", "book_id"], keep="last"
+        )
     else:
         combined = new_df
 
     combined.to_csv(CSV_PATH, index=False, encoding="utf-8-sig")
-    print(f"저장 완료: {CSV_PATH} (총 {len(combined)}행)")
+    print(f"\n저장 완료: {CSV_PATH} (총 {len(combined)}행)")
 
 
 if __name__ == "__main__":
-    print(f"YES24 SQLD 수험서 크롤링 시작 ({TODAY})")
-    df_today = crawl_yes24_sqld(max_books=20)
-    if not df_today.empty:
+    print(f"YES24 IT 수험서 크롤링 시작 ({TODAY})")
+    all_records = []
+
+    for kw in KEYWORDS:
+        try:
+            all_records.extend(crawl_keyword(kw, max_books=MAX_BOOKS_PER_KEYWORD))
+        except Exception as e:
+            print(f"[{kw}] 수집 중 오류 발생: {e}")
+
+    if all_records:
+        df_today = pd.DataFrame(all_records)
         save_data(df_today)
     else:
         print("수집된 데이터가 없습니다.")
