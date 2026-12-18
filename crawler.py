@@ -19,6 +19,7 @@ HEADERS = {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
@@ -48,13 +49,26 @@ def crawl_keyword(keyword, max_books=10):
     """특정 키워드로 검색해 상위 도서 정보를 수집합니다."""
     search_url = f"https://www.yes24.com/Product/Search?domain=ALL&query={keyword}&page=1"
     res = requests.get(search_url, headers=HEADERS, timeout=10)
-    print(f"\n[{keyword}] HTTP 상태코드: {res.status_code}")
+    print(f"\n[{keyword}] HTTP 상태코드: {res.status_code}, 응답 길이: {len(res.text)}")
 
     res.raise_for_status()
     soup = BeautifulSoup(res.text, "html.parser")
 
-    items = soup.select("#yesSchList > li")
-    print(f"[{keyword}] 검색된 아이템 수: {len(items)}")
+    # 여러 가지 가능한 HTML 선택자를 순서대로 시도
+    items = []
+    for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit", "li[data-goods-no]"]:
+        found = soup.select(selector)
+        if found:
+            items = found
+            print(f"[{keyword}] 성공한 선택자: '{selector}' ({len(items)}개)")
+            break
+
+    # 그래도 0개라면 원인 파악용 정보 출력
+    if not items:
+        page_title = soup.title.get_text(strip=True) if soup.title else "제목 없음"
+        print(f"[{keyword}] 검색된 아이템 수: 0 (페이지 제목: {page_title})")
+        print(f"[{keyword}] 응답 앞부분: {res.text[:400].replace(chr(10), ' ')}")
+        return []
 
     records = []
     for item in items[:max_books]:
