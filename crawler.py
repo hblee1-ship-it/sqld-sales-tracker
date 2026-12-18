@@ -10,9 +10,15 @@ from bs4 import BeautifulSoup
 KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 
-# ★ 모니터링하고 싶은 IT 자격증 키워드를 여기에 자유롭게 추가/수정하세요!
-KEYWORDS = ["SQLD", "정보처리기사", "ADsP"]
-MAX_BOOKS_PER_KEYWORD = 10  # 키워드당 상위 몇 권까지 수집할지 설정
+# ★ 모니터링할 IT 수험서 목록 (YES24 주소 끝부분의 숫자 상품번호를 넣으세요)
+# 예: https://www.yes24.com/Product/Goods/12345678 -> "12345678"
+TARGET_BOOKS = [
+    # 형식: {"keyword": "자격증명", "book_id": "상품번호"}
+    # 아래는 테스트용 예시이며, 원하시는 교재의 실제 YES24 상품번호로 자유롭게 교체하세요!
+    {"keyword": "SQLD", "book_id": "124043812"},
+    {"keyword": "ADsP", "book_id": "124124011"},
+    {"keyword": "정보처리기사", "book_id": "124568623"},
+]
 
 HEADERS = {
     "User-Agent": (
@@ -27,94 +33,62 @@ DATA_DIR = "data"
 CSV_PATH = os.path.join(DATA_DIR, "sales_history.csv")
 
 
-def get_sales_index(book_url):
-    """도서 상세 페이지에서 판매지수(숫자)만 추출합니다."""
-    try:
-        res = requests.get(book_url, headers=HEADERS, timeout=10)
-        res.raise_for_status()
-        soup = BeautifulSoup(res.text, "html.parser")
-
-        sell_tag = soup.select_one("span.gd_sellNum")
-        if sell_tag:
-            text = sell_tag.get_text(strip=True)
-            match = re.search(r"판매지수\s*([\d,]+)", text)
-            if match:
-                return int(match.group(1).replace(",", ""))
-    except Exception as e:
-        print(f"판매지수 추출 실패 ({book_url}): {e}")
-    return 0
-
-
-def crawl_keyword(keyword, max_books=10):
-    """특정 키워드로 검색해 상위 도서 정보를 수집합니다."""
-    search_url = f"https://www.yes24.com/Product/Search?domain=ALL&query={keyword}&page=1"
-    res = requests.get(search_url, headers=HEADERS, timeout=10)
-    print(f"\n[{keyword}] HTTP 상태코드: {res.status_code}, 응답 길이: {len(res.text)}")
+def fetch_book_info(keyword, book_id):
+    """YES24 도서 상세 페이지에서 도서명, 출판사, 판매가, 판매지수를 직접 가져옵니다."""
+    url = f"https://www.yes24.com/Product/Goods/{book_id}"
+    res = requests.get(url, headers=HEADERS, timeout=15)
+    print(f"[{keyword} / {book_id}] 상태코드: {res.status_code}, 최종 URL: {res.url}")
 
     res.raise_for_status()
     soup = BeautifulSoup(res.text, "html.parser")
 
-    # 여러 가지 가능한 HTML 선택자를 순서대로 시도
-    items = []
-    for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit", "li[data-goods-no]"]:
-        found = soup.select(selector)
-        if found:
-            items = found
-            print(f"[{keyword}] 성공한 선택자: '{selector}' ({len(items)}개)")
-            break
-
-    # 그래도 0개라면 원인 파악용 정보 출력
-    if not items:
+    # 도서명
+    title_tag = soup.select_one("h2.gd_name")
+    if not title_tag:
         page_title = soup.title.get_text(strip=True) if soup.title else "제목 없음"
-        print(f"[{keyword}] 검색된 아이템 수: 0 (페이지 제목: {page_title})")
-        print(f"[{keyword}] 응답 앞부분: {res.text[:400].replace(chr(10), ' ')}")
-        return []
+        print(f"  -> 도서명 태그 없음 (페이지 제목: {page_title})")
+        return None
+    title = title_tag.get_text(strip=True)
 
-    records = []
-    for item in items[:max_books]:
-        title_tag = item.select_one("a.gd_name")
-        if not title_tag:
-            continue
+    # 저자
+    auth_tag = soup.select_one("span.gd_auth")
+    author = auth_tag.get_text(" ", strip=True) if auth_tag else "-"
 
-        title = title_tag.get_text(strip=True)
-        href = title_tag.get("href", "")
-        link = "https://www.yes24.com" + href if href.startswith("/") else href
+    # 출판사
+    pub_tag = soup.select_one("span.gd_pub")
+    publisher = pub_tag.get_text(strip=True) if pub_tag else "-"
 
-        id_match = re.search(r"/Goods/(\d+)", link)
-        book_id = id_match.group(1) if id_match else title
+    # 출간일
+    date_tag = soup.select_one("span.gd_date")
+    pub_date = date_tag.get_text(strip=True) if date_tag else "-"
 
-        auth_tag = item.select_one("span.authPub.info_auth")
-        author = auth_tag.get_text(strip=True) if auth_tag else "-"
+    # 판매가
+    price_tag = soup.select_one("tr.accentRow em.yes_m") or soup.select_one("em.yes_m")
+    price = price_tag.get_text(strip=True) if price_tag else "-"
 
-        pub_tag = item.select_one("span.authPub.info_pub")
-        publisher = pub_tag.get_text(strip=True) if pub_tag else "-"
+    # 판매지수
+    sales_index = 0
+    sell_tag = soup.select_one("span.gd_sellNum")
+    if sell_tag:
+        text = sell_tag.get_text(" ", strip=True)
+        match = re.search(r"판매지수\s*([\d,]+)", text)
+        if match:
+            sales_index = int(match.group(1).replace(",", ""))
 
-        date_tag = item.select_one("span.authPub.info_date")
-        pub_date = date_tag.get_text(strip=True) if date_tag else "-"
+    print(f"  -> {title} | 판매지수: {sales_index:,}")
 
-        price_tag = item.select_one("strong.txt_num > em.yes_b")
-        price = price_tag.get_text(strip=True) if price_tag else "-"
-
-        sales_index = get_sales_index(link)
-        print(f"  - {title} -> 판매지수: {sales_index:,}")
-
-        records.append(
-            {
-                "date": TODAY,
-                "keyword": keyword,
-                "book_id": str(book_id),
-                "title": title,
-                "author": author,
-                "publisher": publisher,
-                "pub_date": pub_date,
-                "price": price,
-                "sales_index": sales_index,
-                "link": link,
-            }
-        )
-        time.sleep(1.5)
-
-    return records
+    return {
+        "date": TODAY,
+        "keyword": keyword,
+        "book_id": str(book_id),
+        "title": title,
+        "author": author,
+        "publisher": publisher,
+        "pub_date": pub_date,
+        "price": price,
+        "sales_index": sales_index,
+        "link": url,
+    }
 
 
 def save_data(new_df):
@@ -135,17 +109,19 @@ def save_data(new_df):
 
 
 if __name__ == "__main__":
-    print(f"YES24 IT 수험서 크롤링 시작 ({TODAY})")
-    all_records = []
+    print(f"YES24 IT 수험서 상세 페이지 크롤링 시작 ({TODAY})")
+    records = []
 
-    for kw in KEYWORDS:
+    for item in TARGET_BOOKS:
         try:
-            all_records.extend(crawl_keyword(kw, max_books=MAX_BOOKS_PER_KEYWORD))
+            data = fetch_book_info(item["keyword"], item["book_id"])
+            if data:
+                records.append(data)
         except Exception as e:
-            print(f"[{kw}] 수집 중 오류 발생: {e}")
+            print(f"[{item['keyword']} / {item['book_id']}] 오류 발생: {e}")
+        time.sleep(1.5)
 
-    if all_records:
-        df_today = pd.DataFrame(all_records)
-        save_data(df_today)
+    if records:
+        save_data(pd.DataFrame(records))
     else:
         print("수집된 데이터가 없습니다.")
