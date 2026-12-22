@@ -14,8 +14,9 @@ KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 
 # ★ 모니터링할 IT 자격증 키워드를 여기에 자유롭게 추가/수정하세요!
-KEYWORDS = ["SQLD", "정보처리기사", "ADsP", "빅데이터분석기사", "리눅스마스터", "컴퓨터활용능력"]
-MAX_BOOKS_PER_KEYWORD = 20  # 키워드당 상위 몇 권까지 수집할지 설정
+KEYWORDS = ["SQLD", "정보처리기사", "ADsP", "컴퓨터활용능력", "리눅스마스터"]
+MAX_BOOKS_PER_KEYWORD = 30  # 키워드당 수집할 최대 도서 수 (2페이지 이상 자동 이동)
+MAX_PAGES = 3  # 키워드당 최대 탐색할 검색 결과 페이지 수
 
 HEADERS = {
     "User-Agent": (
@@ -48,74 +49,90 @@ def get_sales_index(book_url):
     return 0
 
 
-def crawl_keyword_with_playwright(page, keyword, max_books=10):
-    """Playwright 브라우저로 YES24 검색 결과 상위 도서를 수집합니다."""
+def crawl_keyword_with_playwright(page, keyword, max_books=40, max_pages=3):
+    """Playwright 브라우저로 YES24 검색 결과를 여러 페이지 넘겨가며 수집합니다."""
     encoded_kw = quote(keyword)
-    search_url = f"https://www.yes24.com/Product/Search?domain=BOOK&query={encoded_kw}&page=1"
-    print(f"\n[{keyword}] 검색 페이지 접속: {search_url}")
+    records = []
+    seen_ids = set()
 
-    page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(3000)  # 동적 로딩 대기
-
-    html = page.content()
-    soup = BeautifulSoup(html, "html.parser")
-
-    items = []
-    for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit"]:
-        found = soup.select(selector)
-        if found:
-            items = found
-            print(f"[{keyword}] 선택자 '{selector}'로 {len(items)}개 도서 발견")
+    for page_num in range(1, max_pages + 1):
+        if len(records) >= max_books:
             break
 
-    if not items:
-        page_title = soup.title.get_text(strip=True) if soup.title else "제목 없음"
-        print(f"[{keyword}] 검색 결과 없음 (페이지 제목: {page_title}, URL: {page.url})")
-        return []
-
-    records = []
-    for item in items[:max_books]:
-        title_tag = item.select_one("a.gd_name")
-        if not title_tag:
-            continue
-
-        title = title_tag.get_text(strip=True)
-        href = title_tag.get("href", "")
-        link = "https://www.yes24.com" + href if href.startswith("/") else href
-
-        id_match = re.search(r"/Goods/(\d+)", link)
-        book_id = id_match.group(1) if id_match else title
-
-        auth_tag = item.select_one("span.authPub.info_auth")
-        author = auth_tag.get_text(" ", strip=True) if auth_tag else "-"
-
-        pub_tag = item.select_one("span.authPub.info_pub")
-        publisher = pub_tag.get_text(strip=True) if pub_tag else "-"
-
-        date_tag = item.select_one("span.authPub.info_date")
-        pub_date = date_tag.get_text(strip=True) if date_tag else "-"
-
-        price_tag = item.select_one("strong.txt_num > em.yes_b")
-        price = price_tag.get_text(strip=True) if price_tag else "-"
-
-        sales_index = get_sales_index(link)
-        print(f"  - [{book_id}] {title} -> 판매지수: {sales_index:,}")
-
-        records.append(
-            {
-                "date": TODAY,
-                "keyword": keyword,
-                "book_id": str(book_id),
-                "title": title,
-                "author": author,
-                "publisher": publisher,
-                "pub_date": pub_date,
-                "price": price,
-                "sales_index": sales_index,
-                "link": link,
-            }
+        search_url = (
+            f"https://www.yes24.com/Product/Search"
+            f"?domain=BOOK&query={encoded_kw}&page={page_num}"
         )
-        time.sleep(1.0)
+        print(f"\n[{keyword}] {page_num}페이지 접속: {search_url}")
+
+        page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(2500)  # 동적 로딩 대기
+
+        html = page.content()
+        soup = BeautifulSoup(html, "html.parser")
+
+        items = []
+        for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit"]:
+            found = soup.select(selector)
+            if found:
+                items = found
+                print(f"[{keyword}] {page_num}페이지 - '{selector}'로 {len(items)}개 발견")
+                break
+
+        if not items:
+            print(f"[{keyword}] {page_num}페이지에 더 이상 검색 결과가 없어 종료합니다.")
+            break
+
+        for item in items:
+            if len(records) >= max_books:
+                break
+
+            title_tag = item.select_one("a.gd_name")
+            if not title_tag:
+                continue
+
+            title = title_tag.get_text(strip=True)
+            href = title_tag.get("href", "")
+            link = "https://www.yes24.com" + href if href.startswith("/") else href
+
+            id_match = re.search(r"/Goods/(\d+)", link)
+            book_id = str(id_match.group(1)) if id_match else title
+
+            # 페이지 간 중복 도서 방지
+            if book_id in seen_ids:
+                continue
+            seen_ids.add(book_id)
+
+            auth_tag = item.select_one("span.authPub.info_auth")
+            author = auth_tag.get_text(" ", strip=True) if auth_tag else "-"
+
+            pub_tag = item.select_one("span.authPub.info_pub")
+            publisher = pub_tag.get_text(strip=True) if pub_tag else "-"
+
+            date_tag = item.select_one("span.authPub.info_date")
+            pub_date = date_tag.get_text(strip=True) if date_tag else "-"
+
+            price_tag = item.select_one("strong.txt_num > em.yes_b")
+            price = price_tag.get_text(strip=True) if price_tag else "-"
+
+            sales_index = get_sales_index(link)
+            print(f"  - ({len(records) + 1}/{max_books}) [{book_id}] {title} -> 판매지수: {sales_index:,}")
+
+            records.append(
+                {
+                    "date": TODAY,
+                    "keyword": keyword,
+                    "book_id": book_id,
+                    "title": title,
+                    "author": author,
+                    "publisher": publisher,
+                    "pub_date": pub_date,
+                    "price": price,
+                    "sales_index": sales_index,
+                    "link": link,
+                }
+            )
+            time.sleep(0.7)
 
     return records
 
@@ -138,7 +155,7 @@ def save_data(new_df):
 
 
 if __name__ == "__main__":
-    print(f"YES24 IT 수험서 Playwright 크롤링 시작 ({TODAY})")
+    print(f"YES24 IT 수험서 Playwright 다중 페이지 크롤링 시작 ({TODAY})")
     all_records = []
 
     with sync_playwright() as p:
@@ -153,7 +170,12 @@ if __name__ == "__main__":
         for kw in KEYWORDS:
             try:
                 all_records.extend(
-                    crawl_keyword_with_playwright(page, kw, max_books=MAX_BOOKS_PER_KEYWORD)
+                    crawl_keyword_with_playwright(
+                        page,
+                        kw,
+                        max_books=MAX_BOOKS_PER_KEYWORD,
+                        max_pages=MAX_PAGES,
+                    )
                 )
             except Exception as e:
                 print(f"[{kw}] 수집 중 오류 발생: {e}")
