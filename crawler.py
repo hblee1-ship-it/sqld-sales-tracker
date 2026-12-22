@@ -49,7 +49,7 @@ def get_sales_index(book_url):
     return 0
 
 
-def crawl_keyword_with_playwright(page, keyword, max_books=40, max_pages=3):
+def crawl_keyword_with_playwright(page, keyword, max_books=30, max_pages=3):
     """Playwright 브라우저로 YES24 검색 결과를 여러 페이지 넘겨가며 수집합니다."""
     encoded_kw = quote(keyword)
     records = []
@@ -59,25 +59,41 @@ def crawl_keyword_with_playwright(page, keyword, max_books=40, max_pages=3):
         if len(records) >= max_books:
             break
 
-        search_url = (
-            f"https://www.yes24.com/Product/Search"
-            f"?domain=BOOK&query={encoded_kw}&page={page_num}"
-        )
-        print(f"\n[{keyword}] {page_num}페이지 접속: {search_url}")
-
-        page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(2500)  # 동적 로딩 대기
-
-        html = page.content()
-        soup = BeautifulSoup(html, "html.parser")
-
+        # 1차 시도: domain=BOOK, 0건이면 2차로 domain=ALL 자동 재시도
         items = []
-        for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit"]:
-            found = soup.select(selector)
-            if found:
-                items = found
-                print(f"[{keyword}] {page_num}페이지 - '{selector}'로 {len(items)}개 발견")
+        for domain in ["BOOK", "ALL"]:
+            search_url = (
+                f"https://www.yes24.com/Product/Search"
+                f"?domain={domain}&query={encoded_kw}&page={page_num}"
+            )
+            print(f"\n[{keyword}] {page_num}페이지 접속 ({domain}): {search_url}")
+
+            page.goto(search_url, wait_until="networkidle", timeout=30000)
+            # 검색 리스트 요소가 실제로 나타날 때까지 최대 7초 대기
+            try:
+                page.wait_for_selector("#yesSchList > li, div.itemUnit", timeout=7000)
+            except Exception:
+                page.wait_for_timeout(3000)
+
+            html = page.content()
+            soup = BeautifulSoup(html, "html.parser")
+
+            for selector in ["#yesSchList > li", "ul.yesSchList > li", "div.itemUnit"]:
+                found = soup.select(selector)
+                if found:
+                    items = found
+                    print(
+                        f"[{keyword}] {page_num}페이지 ({domain}) - '{selector}'로 {len(items)}개 발견"
+                    )
+                    break
+
+            if items:
                 break
+            else:
+                page_title = soup.title.get_text(strip=True) if soup.title else "제목 없음"
+                print(
+                    f"[{keyword}] ({domain}) 결과 없음 - 페이지 제목: {page_title}, 현재 URL: {page.url}"
+                )
 
         if not items:
             print(f"[{keyword}] {page_num}페이지에 더 이상 검색 결과가 없어 종료합니다.")
@@ -116,7 +132,9 @@ def crawl_keyword_with_playwright(page, keyword, max_books=40, max_pages=3):
             price = price_tag.get_text(strip=True) if price_tag else "-"
 
             sales_index = get_sales_index(link)
-            print(f"  - ({len(records) + 1}/{max_books}) [{book_id}] {title} -> 판매지수: {sales_index:,}")
+            print(
+                f"  - ({len(records) + 1}/{max_books}) [{book_id}] {title} -> 판매지수: {sales_index:,}"
+            )
 
             records.append(
                 {
