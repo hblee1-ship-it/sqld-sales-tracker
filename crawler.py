@@ -14,8 +14,8 @@ KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 
 # ★ 모니터링할 IT 자격증 키워드를 여기에 자유롭게 추가/수정하세요!
-KEYWORDS = ["SQLD", "정보처리기사", "ADsP"]
-MAX_BOOKS_PER_KEYWORD = 10  # 키워드당 상위 몇 권까지 수집할지 설정
+KEYWORDS = ["SQLD", "정보처리기사", "ADsP", "빅데이터분석기사", "리눅스마스터", "컴퓨터활용능력"]
+MAX_BOOKS_PER_KEYWORD = 20  # 키워드당 상위 몇 권까지 수집할지 설정
 
 HEADERS = {
     "User-Agent": (
