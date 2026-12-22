@@ -14,7 +14,7 @@ KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 
 # ★ 모니터링할 IT 자격증 키워드를 여기에 자유롭게 추가/수정하세요!
-KEYWORDS = ["정보처리기사", "SQLD", "SQL개발자", "ADsP", "컴퓨터활용능력", "리눅스마스터"]
+KEYWORDS = ["SQLD", "SQL개발자", "정보처리기사", "ADsP", "컴퓨터활용능력", "리눅스마스터"]
 MAX_BOOKS_PER_KEYWORD = 30  # 키워드당 수집할 최대 도서 수 (2페이지 이상 자동 이동)
 MAX_PAGES = 3  # 키워드당 최대 탐색할 검색 결과 페이지 수
 
@@ -68,10 +68,10 @@ def crawl_keyword_with_playwright(page, keyword, max_books=30, max_pages=3):
             )
             print(f"\n[{keyword}] {page_num}페이지 접속 ({domain}): {search_url}")
 
-            page.goto(search_url, wait_until="networkidle", timeout=30000)
-            # 검색 리스트 요소가 실제로 나타날 때까지 최대 7초 대기
+            page.goto(search_url, wait_until="domcontentloaded", timeout=30000)
+            # 검색 리스트 요소가 실제로 나타날 때까지 최대 10초 대기
             try:
-                page.wait_for_selector("#yesSchList > li, div.itemUnit", timeout=7000)
+                page.wait_for_selector("#yesSchList > li, div.itemUnit", timeout=10000)
             except Exception:
                 page.wait_for_timeout(3000)
 
@@ -184,6 +184,14 @@ if __name__ == "__main__":
             timezone_id="Asia/Seoul",
         )
         page = context.new_page()
+
+        # ★ 추가: 첫 키워드(SQLD) 누락 방지를 위한 YES24 메인 페이지 워밍업 (쿠키/세션 확보)
+        try:
+            print("YES24 메인 페이지 접속 (세션 워밍업 중...)")
+            page.goto("https://www.yes24.com", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(3000)
+        except Exception as e:
+            print(f"워밍업 접속 경고: {e}")
 
         for kw in KEYWORDS:
             try:
